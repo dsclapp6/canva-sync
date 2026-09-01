@@ -1,0 +1,17 @@
+[
+  {
+    "title": "Session 1",
+    "url": "session-1",
+    "body": "<table><tbody><tr><th scope=\"row\">Date</th><td><p>8/25</p></td></tr><tr><th scope=\"row\">Topics</th><td><p>Sample topic 1</p></td></tr><tr><th scope=\"row\">During Class</th><td><p>Group discussion</p></td></tr><tr><th scope=\"row\">Assignments Due</th><td><p>—</p></td></tr><tr><th scope=\"row\">Slides</th><td><p>Unavailable</p></td></tr></tbody></table>"
+  },
+  {
+    "title": "Session 2",
+    "url": "session-2",
+    "body": "<table><tbody><tr><th scope=\"row\">Date</th><td><p>8/27</p></td></tr><tr><th scope=\"row\">Topics</th><td><p>Sample topic 2</p></td></tr><tr><th scope=\"row\">During Class</th><td><p>Group discussion</p></td></tr><tr><th scope=\"row\">Assignments Due</th><td><p>—</p></td></tr><tr><th scope=\"row\">Slides</th><td><p>Unavailable</p></td></tr></tbody></table>"
+  },
+  {
+    "title": "Session 3",
+    "url": "session-3",
+    "body": "<table><tbody><tr><th scope=\"row\">Date</th><td><p>9/1</p></td></tr><tr><th scope=\"row\">Topics</th><td><p>Sample topic 3</p></td></tr><tr><th scope=\"row\">During Class</th><td><p>Group discussion</p></td></tr><tr><th scope=\"row\">Assignments Due</th><td><p>—</p></td></tr><tr><th scope=\"row\">Slides</th><td><p>Unavailable</p></td></tr></tbody></table>"
+  }
+]
