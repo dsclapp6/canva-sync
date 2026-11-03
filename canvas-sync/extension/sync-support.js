@@ -214,3 +214,48 @@ export function makeIsTransient(types) {
     return transient.some(T => err instanceof T);
   };
 }
+
+// --- Canvas sign-in recovery -------------------------------------------------
+
+// The exact prefix canvas-client.js gives every AuthError. Matched rather than
+// imported for the same reason makeIsTransient takes its types as arguments.
+const AUTH_ERROR_PREFIX = 'Canvas session expired or unauthorized';
+
+export function isAuthErrorMessage(message) {
+  return String(message ?? '').startsWith(AUTH_ERROR_PREFIX);
+}
+
+/**
+ * Ask Canvas whether the browser session is signed in again: 'ok', 'expired',
+ * or 'unknown' when the answer is neither (offline, 5xx). Never throws — an
+ * expired session is an expected state the popup shows, not a fault to raise.
+ *
+ * fetchSelf hits a cheap authenticated endpoint; AuthErrorType is what it
+ * throws on a 401 (injected so this module stays dependency-free).
+ */
+export async function probeCanvasSession(fetchSelf, AuthErrorType) {
+  try {
+    const res = await fetchSelf();
+    if (res?.status === 401) return 'expired';
+    return res?.ok ? 'ok' : 'unknown';
+  } catch (err) {
+    return AuthErrorType && err instanceof AuthErrorType ? 'expired' : 'unknown';
+  }
+}
+
+/**
+ * The storage patch that clears the sign-in error once Canvas answers again.
+ * Only the auth failure's own traces are wiped: a lastError from something else
+ * (bridge down) stays visible, and so does the backoff it armed.
+ */
+export function authRecoveryPatch(lastError) {
+  const patch = { authStatus: 'ok' };
+  if (isAuthErrorMessage(lastError)) {
+    patch.lastError         = null;
+    patch.lastErrorNotified = null;
+    // The failures were all "signed out"; keeping their backoff would hold the
+    // resumed sync back for up to 30 minutes after the user signed in.
+    patch.syncFailureCount  = 0;
+  }
+  return patch;
+}

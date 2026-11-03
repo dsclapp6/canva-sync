@@ -24,7 +24,11 @@ import {
   fetchFileWithFreshUrl,
   decodedByteLength,
   shouldNotifyError,
+  probeCanvasSession,
+  authRecoveryPatch,
+  isAuthErrorMessage,
 } from '../sync-support.js';
+import { AuthError, NetworkError } from '../canvas-client.js';
 
 // --- A store that behaves like chrome.storage: async, and with no transaction.
 // The delays are what make the race reproducible — a synchronous fake would
@@ -382,4 +386,31 @@ test('a bridge left switched off produces exactly one toast, not one per sync', 
   remembered = null;
   if (shouldNotifyError(remembered, 'Bridge unreachable')) notified++;
   assert.equal(notified, 2);
+});
+
+// --- Canvas sign-in recovery -------------------------------------------------
+
+test('a signed-in probe reads ok; a 401 (thrown or returned) reads expired', async () => {
+  assert.equal(await probeCanvasSession(async () => ({ ok: true, status: 200 }), AuthError), 'ok');
+  assert.equal(await probeCanvasSession(async () => { throw new AuthError(undefined, 'u'); }, AuthError), 'expired');
+  assert.equal(await probeCanvasSession(async () => ({ ok: false, status: 401 }), AuthError), 'expired');
+});
+
+test('the probe never throws — offline or 5xx is unknown, so the error is left alone', async () => {
+  assert.equal(await probeCanvasSession(async () => { throw new NetworkError('down'); }, AuthError), 'unknown');
+  assert.equal(await probeCanvasSession(async () => ({ ok: false, status: 503 }), AuthError), 'unknown');
+  assert.equal(await probeCanvasSession(async () => { throw new TypeError('x'); }), 'unknown');
+});
+
+test('recovery clears the sign-in error and its backoff', () => {
+  const msg = new AuthError(undefined, 'https://canvas.rice.edu/api/v1/courses').message;
+  assert.equal(isAuthErrorMessage(msg), true);
+  assert.deepEqual(authRecoveryPatch(msg), {
+    authStatus: 'ok', lastError: null, lastErrorNotified: null, syncFailureCount: 0,
+  });
+});
+
+test('recovery leaves an unrelated failure visible', () => {
+  assert.deepEqual(authRecoveryPatch('Bridge unreachable'), { authStatus: 'ok' });
+  assert.deepEqual(authRecoveryPatch(null), { authStatus: 'ok' });
 });

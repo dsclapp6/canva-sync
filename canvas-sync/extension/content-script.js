@@ -9,6 +9,8 @@
 //   1. autoSyncEnabled === false      — user paused syncs (e.g. summer break).
 //   2. needsSetup === true            — not paired; a sync would only fail.
 //   3. now < nextCanvasOpenedSyncAt   — background would skip anyway.
+//      Skipped while authStatus is 'expired': a Canvas page loading means the
+//      user may have just signed in, and the background clears the error.
 //
 // Gate 3 reads a timestamp the background precomputes and republishes on every
 // sync, settings change, and handshake (see _publishCanvasOpenedGate). This file
@@ -19,9 +21,9 @@
 
 (async () => {
   try {
-    const { autoSyncEnabled, needsSetup, nextCanvasOpenedSyncAt } =
+    const { autoSyncEnabled, needsSetup, nextCanvasOpenedSyncAt, authStatus } =
       await chrome.storage.local.get(
-        ['autoSyncEnabled', 'needsSetup', 'nextCanvasOpenedSyncAt']);
+        ['autoSyncEnabled', 'needsSetup', 'nextCanvasOpenedSyncAt', 'authStatus']);
 
     // Paused — never wake the SW from a content script.
     if (autoSyncEnabled === false) return;
@@ -31,7 +33,8 @@
     if (needsSetup === true) return;
 
     // Debounce + failure backoff, precomputed by the background.
-    if (typeof nextCanvasOpenedSyncAt === 'number' &&
+    if (authStatus !== 'expired' &&
+        typeof nextCanvasOpenedSyncAt === 'number' &&
         Date.now() < nextCanvasOpenedSyncAt) return;
 
     chrome.runtime.sendMessage({ type: 'CANVAS_OPENED', href: location.href });

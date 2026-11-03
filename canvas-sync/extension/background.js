@@ -25,6 +25,8 @@ import {
   decodedByteLength,
   shouldNotifyError,
   makeIsTransient,
+  probeCanvasSession,
+  authRecoveryPatch,
 } from './sync-support.js';
 
 // ---------------------------------------------------------------------------
@@ -247,6 +249,43 @@ async function _bumpFailureCount() {
     const { syncFailureCount } = await _storageGet(['syncFailureCount']);
     await _storageSet({ syncFailureCount: Math.min(10, (syncFailureCount ?? 0) + 1) });
   } catch { /* non-fatal */ }
+}
+
+// ---------------------------------------------------------------------------
+// Canvas sign-in recovery
+// ---------------------------------------------------------------------------
+//
+// An expired session used to stay flagged until a whole sync succeeded — and
+// the failure backoff held that sync back — so the "login needed" error sat on
+// screen long after the user had signed in. While flagged, every Canvas visit
+// and popup open asks Canvas directly and clears the error the moment it
+// answers. Never throws: callers are message handlers and the sync gate.
+
+async function _authExpired() {
+  if (_status.authStatus !== 'unknown') return _status.authStatus === 'expired';
+  const { authStatus } = await _storageGet(['authStatus']);
+  return authStatus === 'expired';
+}
+
+// Resolves true iff the session WAS expired and is signed in now.
+async function _recoverAuthIfSignedIn(reason) {
+  try {
+    if (!(await _authExpired())) return false;
+    const session = await probeCanvasSession(() => canvasFetch('/api/v1/users/self'), AuthError);
+    if (session !== 'ok') return false;
+    const { lastError } = await _storageGet(['lastError']);
+    const patch = authRecoveryPatch(lastError);
+    _status.authStatus = 'ok';
+    if ('lastError' in patch) _status.lastError = null;
+    await _storageSet(patch);
+    chrome.notifications.clear('canvas-auth-error');
+    if (!_syncLock) _setBadge('ok');
+    await _publishCanvasOpenedGate();
+    await _log('info', 'Canvas sign-in restored — cleared the login error', reason);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1252,6 +1291,7 @@ async function fullSync(reason) {
     });
 
     _setBadge('ok');
+    chrome.notifications.clear('canvas-auth-error');
     await _log('info', `Sync complete — ${coursesToSync.length} courses`, reason);
     _broadcastProgress({ phase: 'complete', courseCount: coursesToSync.length });
 
@@ -1285,17 +1325,24 @@ async function fullSync(reason) {
       }
       await _log('error', `Pairing required: ${err.message}`, reason);
     } else if (err instanceof AuthError) {
+      // Signed out is a user state, not an extension fault: it is shown in the
+      // popup and badge, and cleared by _recoverAuthIfSignedIn. Logged as
+      // 'warn' so it never reaches console.error, which Chrome surfaces as an
+      // extension error on chrome://extensions.
+      const wasExpired = await _authExpired().catch(() => false);
       _status.authStatus = 'expired';
       await _storageSet({ authStatus: 'expired' });
       _setBadge('auth');
-      chrome.notifications.create('canvas-auth-error', {
-        type:    'basic',
-        iconUrl: 'icons/icon48.png',
-        title:   'Canvas Sync — Login Required',
-        message: 'Canvas session expired — open Canvas to re-auth and sync will resume.',
-      });
+      if (!wasExpired) {
+        chrome.notifications.create('canvas-auth-error', {
+          type:    'basic',
+          iconUrl: 'icons/icon48.png',
+          title:   'Canvas Sync — Login Required',
+          message: 'Canvas session expired — open Canvas to re-auth and sync will resume.',
+        });
+      }
       const detail = err.url ? ` [url=${err.url}]` : '';
-      await _log('error', `Auth error during sync: ${err.message}${detail}`, reason);
+      await _log('warn', `Signed out of Canvas during sync: ${err.message}${detail}`, reason);
     } else if (err instanceof NetworkError) {
       _setBadge('off');
       await _log('error', `Network error during sync: ${err.message}`, reason);
@@ -2037,7 +2084,11 @@ async function maybeSync({ reason }) {
   // Debounce canvas-opened: skip if last sync was < debounceHours ago
   // (user-tunable in Settings). Interval polls run undebounced — the user
   // chose that cadence explicitly.
-  if (reason === 'canvas-opened') {
+  // Signed back in? Clear the error and skip the debounce: the notification
+  // promised sync resumes once the user re-auths, so it should, right now.
+  const reauthed = await _recoverAuthIfSignedIn(reason);
+
+  if (reason === 'canvas-opened' && !reauthed) {
     const [settings, data] = await Promise.all([
       _getSyncSettings(),
       _storageGet(['lastSuccessfulSync', 'lastSyncAttempt', 'syncFailureCount']),
@@ -2189,12 +2240,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .then(h => { _status.bridgeReachable = h; return h; })
       .catch(() => _status.bridgeReachable);
 
-    // Rebuild status snapshot, merging persisted fields
+    // Rebuild status snapshot, merging persisted fields. Recovery runs first so
+    // opening the popup after signing in shows the cleared state, not the error.
     Promise.all([
       health,
+      // Capped like bridgeHealth: a hung Canvas must not hold the popup open.
+      Promise.race([_recoverAuthIfSignedIn('popup'), new Promise(r => setTimeout(r, 4000))]),
+    ]).then(([reachable]) => Promise.all([
+      reachable,
       _storageGet(['lastSuccessfulSync', 'lastSyncReason', 'coursesTracked',
                    'lastError', 'autoSyncEnabled', 'bridgeSecret', 'authStatus']),
-    ]).then(([reachable, data]) => {
+    ])).then(([reachable, data]) => {
       // Default autoSyncEnabled to true when unset.
       const autoSync = data.autoSyncEnabled !== false;
       sendResponse({
